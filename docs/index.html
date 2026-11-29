@@ -1,0 +1,61 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>A Blue Lily For You</title><style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}body{background:#030611;color:#dbe7ff;font-family:Georgia,serif;text-align:center}#stage{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 46%,#182950 0%,#0b142a 36%,#050914 65%,#02040a 100%)}canvas{position:absolute;inset:0;width:100%;height:100%;display:block}header{position:absolute;top:max(22px,env(safe-area-inset-top));left:0;right:0;pointer-events:none}h1{font-weight:400;font-size:clamp(24px,4.5vw,40px);letter-spacing:.07em;margin:0;text-shadow:0 0 24px #7299ff80}.sub{font:10px system-ui;letter-spacing:.30em;color:#8fa9d4;margin-top:10px}footer{position:absolute;bottom:max(22px,env(safe-area-inset-bottom));left:0;right:0;display:grid;justify-items:center;gap:12px}#status{font:11px system-ui;letter-spacing:.18em;color:#b1c9ef;text-transform:uppercase}.track{height:2px;background:#253554;width:min(190px,45vw);overflow:hidden}#progress{background:#8ab6ff;height:100%;width:0;box-shadow:0 0 12px #89acff}button{font:14px Georgia;color:#dce8ff;border:1px solid #5477a9;background:#0d1930b0;border-radius:28px;padding:11px 24px;cursor:pointer;backdrop-filter:blur(8px)}button:disabled{opacity:.36;cursor:default}small{color:#6e85af;font:10px system-ui;letter-spacing:.12em}#error{display:none;position:absolute;inset:40% 10% auto;font:16px system-ui;line-height:1.6;color:#c8d8f8}
+@media(max-height:500px){header{top:8px}h1{font-size:22px}.sub,small{display:none}footer{bottom:8px;gap:5px}button{padding:5px 16px}}
+</style></head><body><div id="stage"><canvas id="stars"></canvas><canvas id="gl" aria-label="A blue water lily taking shape in three dimensions"></canvas></div><header><h1>A Blue Lily For You</h1><div class="sub">GROWN FROM MATHEMATICS</div></header><div id="error"></div><footer><div id="status">Preparing the geometry…</div><div class="track"><div id="progress"></div></div><button id="replay" disabled>Bloom again ↻</button><small>MADE WITH PYTHON ♡</small></footer>
+<script>
+'use strict';
+const canvas=document.getElementById('gl'), stars=document.getElementById('stars'), bg=stars.getContext('2d');
+const status=document.getElementById('status'), bar=document.getElementById('progress'), replay=document.getElementById('replay');
+const gl=canvas.getContext('webgl',{alpha:true,antialias:true,premultipliedAlpha:false});
+const DURATION=11500, STRIDE=11;
+function fail(e){console.error(e);status.textContent='Unable to render';const el=document.getElementById('error');el.style.display='block';el.textContent='The 3D flower could not load. Try refreshing or opening the link in Chrome or Safari. '+e.message;}
+function shader(type,src){let sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));return sh;}
+const vertex=`precision highp float;
+attribute vec3 pos;attribute vec3 normal;attribute vec3 color;attribute float alpha;attribute float wire;
+uniform vec2 scale;uniform vec2 rotation;uniform float elev;uniform float dpr;uniform int mode;
+varying vec3 col;varying float opacity;
+void main(){float x=rotation.x*pos.x-rotation.y*pos.y;float y=rotation.y*pos.x+rotation.x*pos.y;
+float up=pos.z*cos(elev)+y*sin(elev)-1.42;float depth=y*cos(elev)-pos.z*sin(elev);
+gl_Position=vec4(x*scale.x,up*scale.y,depth/12.0,1.0);gl_PointSize=2.7*dpr;
+vec3 n=normalize(normal+vec3(0.00001));vec3 light=normalize(vec3(-.48,-.6,.9));
+float diff=abs(dot(n,light));float rim=pow(1.0-abs(dot(n,vec3(0.0,-cos(elev),sin(elev)))),2.0);
+col=color*(.56+.44*diff)+vec3(.11,.15,.28)*rim;opacity=alpha;
+if(mode!=0){col=vec3(.40,.73,1.0);opacity=wire*(mode==2?.92:1.0);}
+}`;
+const fragment=`precision mediump float;varying vec3 col;varying float opacity;uniform int mode;
+void main(){if(opacity<.012)discard;float a=opacity;if(mode==2){float d=length(gl_PointCoord-.5);if(d>.5)discard;a*=1.0-smoothstep(.16,.5,d);}gl_FragColor=vec4(col,a);}`;
+let program,attrs={},uni={},vbo,ibo=[],counts=[],frames,frameCount,vertexCount,mixed,start,clock,ready=false;
+let fallback=false,ctx,indices=[],lastDraw=-1;
+function useCanvas(){fallback=true;const c=document.createElement('canvas');c.id='fallback';canvas.replaceWith(c);ctx=c.getContext('2d');if(!ctx)throw Error('Canvas unavailable');}
+function init(){if(!gl)throw Error('WebGL is unavailable on this browser.');program=gl.createProgram();gl.attachShader(program,shader(gl.VERTEX_SHADER,vertex));gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fragment));gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));gl.useProgram(program);for(const name of ['pos','normal','color','alpha','wire'])attrs[name]=gl.getAttribLocation(program,name);for(const name of ['scale','rotation','elev','mode','dpr'])uni[name]=gl.getUniformLocation(program,name);vbo=gl.createBuffer();gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.clearColor(0,0,0,0);}
+function load(buffer){const h=new Uint32Array(buffer,0,5);[frameCount,vertexCount,...counts]=h;let offset=20;for(let n of counts){const arr=new Uint16Array(buffer,offset,n);indices.push(arr);if(!fallback){const b=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,b);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,arr,gl.STATIC_DRAW);ibo.push(b);}offset+=n*2;}frames=new Int16Array(buffer,offset);if(frames.length!==frameCount*vertexCount*STRIDE)throw Error('Invalid geometry length');mixed=new Float32Array(vertexCount*STRIDE);if(fallback){ready=true;return;}gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,mixed.byteLength,gl.DYNAMIC_DRAW);let off=0;for(const [name,size] of [['pos',3],['normal',3],['color',3],['alpha',1],['wire',1]]){gl.enableVertexAttribArray(attrs[name]);gl.vertexAttribPointer(attrs[name],size,gl.FLOAT,false,STRIDE*4,off*4);off+=size;}ready=true;}
+function resize(){const d=Math.min(devicePixelRatio||1,1.7);const w=Math.round(innerWidth*d),h=Math.round(innerHeight*d);if(canvas.width!==w||canvas.height!==h){canvas.width=stars.width=w;canvas.height=stars.height=h;}gl.viewport(0,0,w,h);return [w,h,d];}
+function atmosphere(w,h,d,time){bg.clearRect(0,0,w,h);for(let i=0;i<82;i++){const rand=k=>((Math.sin(k*127.1+7)*43758.5453)%1+1)%1;const x=rand(i+1)*w,y=((rand(i+99)*h-time*(2+rand(i+32)*5)*d)%h+h)%h;const a=.12+.29*(.5+.5*Math.sin(time*.9+i));const radius=(i%13===0?1.7:.65)*d;bg.fillStyle=`rgba(140,186,255,${a})`;bg.beginPath();bg.arc(x,y,radius,0,Math.PI*2);bg.fill();}}
+function render(t,time){if(fallback){renderCanvas(t,time);return;}const [w,h,d]=resize();atmosphere(w,h,d,time);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);const f=t*(frameCount-1),a=Math.floor(f),b=Math.min(frameCount-1,a+1),frac=f-a,sz=mixed.length;for(let i=0;i<sz;i++)mixed[i]=(frames[a*sz+i]*(1-frac)+frames[b*sz+i]*frac)/4096;gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferSubData(gl.ARRAY_BUFFER,0,mixed);
+// An orthographic camera orbits a genuine 3-D Python-generated mesh.
+const yaw=-.34+.83*t+.075*Math.sin(time*.42), elev=.59+.25*t;
+const unit=Math.min(w/6.5,h/5.4);gl.uniform2f(uni.scale,2*unit/w,2*unit/h);gl.uniform2f(uni.rotation,Math.cos(yaw),Math.sin(yaw));gl.uniform1f(uni.elev,elev);gl.uniform1f(uni.dpr,d);
+gl.depthMask(true);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1,1);gl.uniform1i(uni.mode,0);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo[0]);gl.drawElements(gl.TRIANGLES,counts[0],gl.UNSIGNED_SHORT,0);gl.disable(gl.POLYGON_OFFSET_FILL);
+gl.depthMask(false);gl.uniform1i(uni.mode,1);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo[1]);gl.drawElements(gl.LINES,counts[1],gl.UNSIGNED_SHORT,0);gl.uniform1i(uni.mode,2);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo[2]);gl.drawElements(gl.POINTS,counts[2],gl.UNSIGNED_SHORT,0);gl.depthMask(true);}
+function renderCanvas(t,time){
+ const c=ctx.canvas,d=Math.min(devicePixelRatio||1,1.5),w=Math.round(innerWidth*d),h=Math.round(innerHeight*d);
+ if(c.width!==w||c.height!==h){c.width=stars.width=w;c.height=stars.height=h;}
+ atmosphere(w,h,d,time);ctx.clearRect(0,0,w,h);
+ const f=t*(frameCount-1),a=Math.floor(f),b=Math.min(frameCount-1,a+1),frac=f-a,sz=mixed.length;
+ for(let i=0;i<sz;i++)mixed[i]=(frames[a*sz+i]*(1-frac)+frames[b*sz+i]*frac)/4096;
+ const yaw=-.34+.83*t+.075*Math.sin(time*.42),elev=.59+.25*t,cy=Math.cos(yaw),sy=Math.sin(yaw),ce=Math.cos(elev),se=Math.sin(elev),unit=Math.min(w/6.5,h/5.4);
+ const xs=new Float32Array(vertexCount),ys=new Float32Array(vertexCount),zs=new Float32Array(vertexCount),light=new Float32Array(vertexCount);
+ for(let i=0;i<vertexCount;i++){const k=i*STRIDE,x=mixed[k]*cy-mixed[k+1]*sy,y=mixed[k]*sy+mixed[k+1]*cy,z=mixed[k+2];xs[i]=w/2+x*unit;ys[i]=h/2-(z*ce+y*se-1.42)*unit;zs[i]=y*ce-z*se;light[i]=.56+.44*Math.min(1,Math.abs(-.39*mixed[k+3]-.49*mixed[k+4]+.74*mixed[k+5]));}
+ const tri=indices[0],draw=[];
+ for(let i=0;i<tri.length;i+=3){let p=tri[i],q=tri[i+1],r=tri[i+2];let alpha=(mixed[p*STRIDE+9]+mixed[q*STRIDE+9]+mixed[r*STRIDE+9])/3;if(alpha<.015)continue;draw.push([zs[p]+zs[q]+zs[r],p,q,r,alpha]);}
+ draw.sort((a,b)=>b[0]-a[0]);ctx.lineJoin='round';ctx.lineWidth=.5*d;
+ for(const [_,p,q,r,alpha] of draw){let rgb=[6,7,8].map(j=>Math.round(255*Math.min(1,(mixed[p*STRIDE+j]*light[p]+mixed[q*STRIDE+j]*light[q]+mixed[r*STRIDE+j]*light[r])/3+.06)));ctx.beginPath();ctx.moveTo(xs[p],ys[p]);ctx.lineTo(xs[q],ys[q]);ctx.lineTo(xs[r],ys[r]);ctx.closePath();ctx.fillStyle=ctx.strokeStyle=`rgba(${rgb.join(',')},${alpha})`;ctx.fill();if(alpha>.8)ctx.stroke();}
+ const edge=indices[1];ctx.lineWidth=.65*d;
+ for(let i=0;i<edge.length;i+=2){const p=edge[i],q=edge[i+1],a=(mixed[p*STRIDE+10]+mixed[q*STRIDE+10])/2;if(a<.045)continue;ctx.strokeStyle=`rgba(105,186,255,${a})`;ctx.beginPath();ctx.moveTo(xs[p],ys[p]);ctx.lineTo(xs[q],ys[q]);ctx.stroke();}
+ for(const p of indices[2]){const a=mixed[p*STRIDE+10];if(a<.08)continue;ctx.fillStyle=`rgba(156,211,255,${a})`;ctx.fillRect(xs[p]-d*.6,ys[p]-d*.6,d*1.2,d*1.2);}
+}
+function tick(now){const time=(now-start)/1000,t=Math.min(1,time*1000/DURATION);if(!fallback||now-lastDraw>66){render(t,time);lastDraw=now;}bar.style.width=(t*100)+'%';status.textContent=t<.17?'01 / A stem takes shape':t<.43?'02 / Constructing the petals':t<.72?'03 / Unfolding in blue':t<.96?'04 / A golden heart':'A little bloom, just for you ♡';replay.disabled=t<1;clock=requestAnimationFrame(tick);}
+function play(){if(!ready)return;cancelAnimationFrame(clock);start=performance.now();replay.disabled=true;clock=requestAnimationFrame(tick);}
+replay.onclick=play;
+try{try{init()}catch(e){console.warn('Using Canvas fallback:',e.message);useCanvas()}fetch('./geometry.bin').then(r=>{if(!r.ok)throw Error('Geometry request failed: '+r.status);return r.arrayBuffer()}).then(async b=>{const bytes=new Uint8Array(b);if(bytes[0]===31&&bytes[1]===139){if(typeof DecompressionStream==='undefined')throw Error('Please update your browser to a recent version.');b=await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();}load(b);play()}).catch(fail);}catch(e){fail(e);}
+</script></body></html>
